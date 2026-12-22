@@ -1,4 +1,11 @@
-import { analyzeRouteModule, getExportName, getLocalExportName } from "./analyze.ts";
+import fs from "node:fs";
+
+import {
+  analyzeRouteModule,
+  getExportName,
+  getLocalExportName,
+  rxDefaultComponent
+} from "./analyze.ts";
 import type { ModuleRef, RouteManifestEntry } from "./manifest.ts";
 import { BaseFileSystemRouter, cleanPath, type FileSystemRouterConfig } from "./router.ts";
 
@@ -84,7 +91,8 @@ function createHandlerRefs(src: string, exports: readonly string[], methods: rea
  * The module convention proven by SolidStart: a route module is a page when
  * it has a default export, may export a `route` config object, and — when
  * `httpMethods` is on — may export `GET`, `POST`, … request handlers.
- * `.md`/`.mdx` files are always pages.
+ * `.md`/`.mdx` files are always pages, and a ReactiveScript (`.rx`) file is a
+ * page when it has a default component.
  */
 export class PageFileSystemRouter extends BaseFileSystemRouter {
   declare config: PageFileSystemRouterConfig;
@@ -115,6 +123,16 @@ export class PageFileSystemRouter extends BaseFileSystemRouter {
               pick: ["$css"]
             }
           : undefined,
+        $$route: undefined,
+        path
+      };
+    }
+
+    if (src.endsWith(".rx")) {
+      if (!rxDefaultComponent(fs.readFileSync(src, "utf-8"))) return;
+      return {
+        page: true,
+        $component: components ? { src, pick: ["default", "$css"] } : undefined,
         $$route: undefined,
         path
       };

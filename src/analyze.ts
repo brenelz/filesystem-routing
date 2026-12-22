@@ -117,3 +117,14 @@ export function getLocalExportName(entry: StaticExportEntry) {
   if (name === "default") return;
   return name === (entry.localName.name ?? entry.importName.name ?? name) ? name : undefined;
 }
+
+const RX_DEFAULT_COMPONENT = /^[ \t]*export\s+default\s+component\s+([\w$]+)/m;
+
+/**
+ * The name of a ReactiveScript module's default component, or `undefined`.
+ * `oxc-parser` cannot read `.rx`, and a component is the only default export
+ * the language has, so its declaration is all there is to find.
+ */
+export function rxDefaultComponent(source: string): string | undefined {
+  return RX_DEFAULT_COMPONENT.exec(source.replace(/\/\*[\s\S]*?\*\//g, ""))?.[1];
+}

@@ -70,6 +70,40 @@ export default function Post() {
 }
 ```
 
+## ReactiveScript
+
+In a [ReactiveScript](https://reactivescript.dev/) app, pages are `.rx` files with an
+`export default component`. JavaScript can import only the entry of an `.rx` program, so
+the virtual module cannot carry them. `rx: true` writes the route table as an `.rx`
+module instead:
+
+```ts
+// vite.config.ts
+plugins: [solid(), fileRoutes({ rx: true })]
+```
+
+```tsx
+// src/App.rx
+import { Routes } from "./routes.gen.rx"
+
+export default component App() {
+  {errored fallback(e) { <p>{e.message}</p> } {
+    <Routes />
+  }}
+}
+```
+
+The generated `src/routes.gen.rx` imports `createRouter` from `src/router`, a module of
+yours that re-exports it from `@solidjs/router`, with a `router.d.rx` beside it that
+declares it. Pass `rx: { file, router }` to change either path. Commit the generated file,
+so that `rx-tsc` can check the app without a Vite run.
+
+The table is a literal in `.rx`, so the ReactiveScript compiler checks each page where it
+renders: a page that needs a `loading` or `errored` region it does not have is a build
+error. Three things the virtual module does are not available: code splitting (`.rx` has
+no lazy imports, so all pages share a bundle), a page's `route` export, and pages in other
+languages.
+
 ## Filename conventions
 
 Two conventions ship in the box. Both produce the same neutral manifest and

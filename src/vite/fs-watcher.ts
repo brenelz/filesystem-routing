@@ -14,7 +14,8 @@ function createRoutesReloader(
   routes: BaseFileSystemRouter,
   environment: string,
   moduleId: string,
-  onReload?: () => void | Promise<void>
+  onReload?: () => void | Promise<void>,
+  generated?: boolean
 ) {
   const devEnv = server.environments[environment];
   if (!devEnv?.moduleGraph) return;
@@ -35,10 +36,13 @@ function createRoutesReloader(
   }, 200);
 
   return routes.on("reload", function handleRoutesReload(evt): void {
-    void onReload?.();
+    Promise.resolve(onReload?.()).catch(error => server.config.logger.error(String(error)));
 
     const mod = devEnv.moduleGraph.getModuleById(moduleId)!;
     if (!mod) {
+      // The app imports a generated file, which Vite watches itself: a page's
+      // own edit hot-updates, and a changed table reloads.
+      if (generated) return;
       devEnv.hot.send({ type: "full-reload" });
       return;
     }
@@ -61,7 +65,9 @@ export const fileSystemWatcher = (
   getRouter: (environment: string) => BaseFileSystemRouter | undefined,
   moduleId: string,
   /** Runs on every route change, before the module is invalidated. */
-  onReload?: () => void | Promise<void>
+  onReload?: () => void | Promise<void>,
+  /** The app reads the routes from a generated file rather than from the virtual module. */
+  generated = false
 ): PluginOption => {
   const plugin: PluginOption = {
     name: "filesystem-routing:watcher",
@@ -78,7 +84,9 @@ export const fileSystemWatcher = (
         // scan's `add` events don't invalidate the module mid-page-load.
         router
           .getRoutes()
-          .then(() => createRoutesReloader(server, router, environment, moduleId, onReload));
+          .then(() =>
+            createRoutesReloader(server, router, environment, moduleId, onReload, generated)
+          );
       }
     }
   };

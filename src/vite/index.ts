@@ -9,6 +9,7 @@ import { buildRouteTree, type RouteTreeEntry } from "../tree.ts";
 import { DEFAULT_EXTENSIONS, flagsId, moduleId, resolvedFlagsId } from "./constants.ts";
 import { fileSystemWatcher } from "./fs-watcher.ts";
 import { sanitizeChunkFileName, toPickId, treeShake } from "./tree-shake.ts";
+import { serializeRx } from "./rx.ts";
 import { serializeTypes } from "./types.ts";
 
 export { DEFAULT_EXTENSIONS, moduleId };
@@ -80,6 +81,25 @@ export interface FileRoutesOptions extends Pick<
    * *instead of* `filesystem-routing/types`, never both.
    */
   types?: boolean | string;
+  /**
+   * For ReactiveScript apps: write the route table as an `.rx` module that
+   * exports a `Routes` component, and keep it in step with the route
+   * directory. An `.rx` app renders `<Routes />` instead of importing the
+   * virtual module, which cannot carry `.rx` pages. `extensions` then defaults
+   * to `rx`, and pages are bundled together rather than code-split.
+   */
+  rx?: boolean | RxRoutesOptions;
+}
+
+export interface RxRoutesOptions {
+  /** The generated module, relative to the Vite root. Defaults to `src/routes.gen.rx`. */
+  file?: string;
+  /**
+   * The app's module that re-exports the router's `createRouter`, relative to
+   * the Vite root and without an extension, with a `.d.rx` beside it that
+   * declares it. Defaults to `src/router`.
+   */
+  router?: string;
 }
 
 /**
@@ -182,6 +202,41 @@ export function fileRoutes(options: FileRoutesOptions = {}): PluginOption[] {
       ? undefined
       : resolve(root, options.types === true ? "file-routes.d.ts" : options.types);
 
+  // Only touch a generated file when it actually changes: every environment
+  // calls this, and rewriting it would churn the watcher for no reason.
+  function writeIfChanged(file: string, contents: string) {
+    let previous;
+    try {
+      previous = readFileSync(file, "utf-8");
+    } catch {}
+    if (previous === contents) return;
+
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, contents);
+  }
+
+  async function writeRx() {
+    const router = typesRouter();
+    if (!options.rx || !router) return;
+
+    const { file = "src/routes.gen.rx", router: routerModule = "src/router" } =
+      options.rx === true ? {} : options.rx;
+    const target = resolve(root, file);
+    const routes = (await router.getRoutes()) ?? [];
+    writeIfChanged(
+      target,
+      serializeRx(
+        buildRouteTree(routes.filter(route => route.page)),
+        target,
+        resolve(root, routerModule)
+      )
+    );
+  }
+
+  async function writeGenerated() {
+    await Promise.all([writeTypes(), writeRx()]);
+  }
+
   async function writeTypes() {
     const file = typesFile();
     const router = typesRouter();
@@ -196,16 +251,7 @@ export function fileRoutes(options: FileRoutesOptions = {}): PluginOption[] {
       codeSplitting
     );
 
-    // Only touch the file when it actually changes: every environment calls
-    // this, and rewriting it would churn the watcher for no reason.
-    let previous;
-    try {
-      previous = readFileSync(file, "utf-8");
-    } catch {}
-    if (previous === contents) return;
-
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, contents);
+    writeIfChanged(file, contents);
   }
 
   return [
@@ -235,7 +281,7 @@ export function fileRoutes(options: FileRoutesOptions = {}): PluginOption[] {
         if (!defaultRouter) {
           defaultRouter = new PageFileSystemRouter({
             dir: normalizePath(resolve(config.root, options.dir ?? "src/routes")),
-            extensions: options.extensions ?? DEFAULT_EXTENSIONS,
+            extensions: options.extensions ?? (options.rx ? ["rx"] : DEFAULT_EXTENSIONS),
             components: options.components,
             httpMethods: options.httpMethods,
             serverComponents: options.serverComponents,
@@ -245,7 +291,7 @@ export function fileRoutes(options: FileRoutesOptions = {}): PluginOption[] {
         }
       },
       async buildStart() {
-        await writeTypes();
+        await writeGenerated();
       },
       async configEnvironment(name, _config, env) {
         // Without code splitting no ref becomes a dynamic import, so no
@@ -313,6 +359,15 @@ export function fileRoutes(options: FileRoutesOptions = {}): PluginOption[] {
         // serve whatever it emits.
         if (!options.routers?.[environmentName] && !serverConsumer) {
           routes = stripHandlerRefs(routes);
+        }
+
+        const rxPage = routes.find(route => route.$component?.src.endsWith(".rx"));
+        if (rxPage) {
+          throw new Error(
+            `${virtualId} cannot carry the .rx page ${rxPage.$component!.src}: JavaScript can import ` +
+              `only the entry of an .rx program. Set \`rx: true\` in fileRoutes() and render ` +
+              `<Routes /> from the generated .rx module.`
+          );
         }
 
         const serializeEntry = (entry: RouteManifestEntry) =>
@@ -389,7 +444,7 @@ export const pageRoutes = ${serializeTree(tree)};
       }
     },
     treeShake(),
-    fileSystemWatcher(getRouter, virtualId, writeTypes)
+    fileSystemWatcher(getRouter, virtualId, writeGenerated, !!options.rx)
   ];
 }
 
